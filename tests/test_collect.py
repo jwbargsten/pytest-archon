@@ -209,15 +209,9 @@ def test_collect_notices_changed_files(create_testset):
     }
 
 
-@pytest.mark.parametrize("as_object", [False, True])
-def test_collect_single_module(create_testset, as_object):
-    create_testset(("single_abcz.py", "import socket"), ("sibling_abcz.py", "import json"))
-    module = importlib.import_module("single_abcz") if as_object else "single_abcz"
+def test_collect_standalone_module_fails(create_testset):
+    create_testset(("single_abcz.py", ""))
 
-    assert collect_imports(module, walk) == {"single_abcz": {"socket"}}
-
-
-@pytest.mark.parametrize("module", ["sys", "zipimport"])
-def test_collect_module_without_source(module):
-    with pytest.raises(ValueError, match=module):
-        collect_imports(module, walk)
+    for module in ("single_abcz", importlib.import_module("single_abcz"), "sys"):
+        with pytest.raises(ValueError, match="is not a package"):
+            collect_imports(module, walk)

@@ -50,7 +50,7 @@ def test_rule_basic():
 - `.should_import()` and `.should_not_import()` can be combined and can occur multiple
   times.
 - `.may_import()` can be used in combination with `.should_not_import()`.
-- `.check()` needs a package or module, either as object or as string. For a subpackage, e.g.
+- `.check()` needs a package, either as module object or as string. For a subpackage, e.g.
   `.check("packageX.sub")`, only modules in that subpackage are checked, but their
   transitive imports are followed through the whole top-level package (`packageX`).
 - Files that cannot be parsed are skipped with a warning.

@@ -34,7 +34,6 @@ def collect_imports(package: str | ModuleType, walker: Walker) -> ImportMap:
     """Collect the imports of all modules in the top-level package of ``package``.
 
     Transitive imports can leave a subpackage, so its own modules are not enough.
-    A module outside of a package is collected on its own.
     """
     if isinstance(package, ModuleType):
         package = package.__name__
@@ -44,22 +43,19 @@ def collect_imports(package: str | ModuleType, walker: Walker) -> ImportMap:
     if not spec:
         raise ModuleNotFoundError(f"Could not find the module {package!r}", name=package)
 
+    if not spec.submodule_search_locations:
+        raise ValueError(f"{toplevel_package!r} is not a package")
+
     all_imports: ImportMap = {}
-    if spec.submodule_search_locations:
-        # a namespace package can have more than one location
-        for path in spec.submodule_search_locations:
-            path_imports: ImportMap = {}
-            for name, imports in collect_imports_from_path(Path(path), toplevel_package, walker):
-                if name in path_imports:
-                    raise KeyError(f"WTF? duplicate module {name}")
-                path_imports[name] = {imp for imp in imports if imp != name}
-            # like in Python, the first location wins
-            all_imports = path_imports | all_imports
-    elif spec.has_location and spec.origin and spec.origin.endswith(".py"):
-        for name, imports in collect_imports_from_file(Path(spec.origin), toplevel_package, walker):
-            all_imports[name] = {imp for imp in imports if imp != name}
-    else:
-        raise ValueError(f"Cannot check {package!r}, it has no Python source file ({spec.origin})")
+    # a namespace package can have more than one location
+    for path in spec.submodule_search_locations:
+        path_imports: ImportMap = {}
+        for name, imports in collect_imports_from_path(Path(path), toplevel_package, walker):
+            if name in path_imports:
+                raise KeyError(f"WTF? duplicate module {name}")
+            path_imports[name] = {imp for imp in imports if imp != name}
+        # like in Python, the first location wins
+        all_imports = path_imports | all_imports
 
     # find_spec would import the parent packages of a subpackage
     if not any(name == package or name.startswith(f"{package}.") for name in all_imports):

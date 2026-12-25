@@ -183,7 +183,7 @@ class RuleConstraints:
         only_toplevel_imports=False,
         only_direct_imports=False,
     ) -> None:
-        """Check the rule against a package or module.
+        """Check the rule against a package.
 
         Only modules in the given package are checked. Their transitive imports
         are followed through the whole top-level package.
