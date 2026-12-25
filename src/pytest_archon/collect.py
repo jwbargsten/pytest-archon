@@ -32,26 +32,28 @@ logger = getLogger(__name__)
 
 
 def collect_imports(package: str | ModuleType, walker: Walker) -> ImportMap:
-    """Collect the imports of all modules in the top-level package of ``package``.
+    """Collect the imports of all modules below the first part of the package name.
 
     Transitive imports can leave a subpackage, so its own modules are not enough.
+    The first part is the top-level package or a namespace. A namespace is read as
+    a whole, because a project can split its code over several packages in it.
     """
     if isinstance(package, ModuleType):
         package = package.__name__
 
-    toplevel_package = package.partition(".")[0]
-    spec = find_spec(toplevel_package)
+    root_name = package.partition(".")[0]
+    spec = find_spec(root_name)
     if not spec:
         raise ModuleNotFoundError(f"Could not find the module {package!r}", name=package)
 
     if not spec.submodule_search_locations:
-        raise ValueError(f"{toplevel_package!r} is not a package")
+        raise ValueError(f"{root_name!r} is not a package")
 
     all_imports: ImportMap = {}
     # a namespace package can have more than one location
     for path in spec.submodule_search_locations:
         path_imports: ImportMap = {}
-        for name, imports in collect_imports_from_path(Path(path), toplevel_package, walker):
+        for name, imports in collect_imports_from_path(Path(path), root_name, walker):
             if name in path_imports:
                 raise KeyError(f"WTF? duplicate module {name}")
             path_imports[name] = {imp for imp in imports if imp != name}

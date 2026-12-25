@@ -198,7 +198,7 @@ class RuleConstraints:
         """Check the rule against a package.
 
         Only modules in the given package are checked. Their transitive imports
-        are followed through the whole top-level package.
+        are followed through the whole top-level package or namespace.
 
         Violations are reported by the pytest plugin at the end of the test.
         Without the plugin, a ``ModelViolation`` (an ``AssertionError``) is raised.

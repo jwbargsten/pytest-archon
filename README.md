@@ -59,7 +59,8 @@ def test_rule_with_fixture(archrule):
 - `.may_import()` can be used in combination with `.should_not_import()`.
 - `.check()` needs a package, either as module object or as string. For a subpackage, e.g.
   `.check("packageX.sub")`, only modules in that subpackage are checked, but their
-  transitive imports are followed through the whole top-level package (`packageX`).
+  transitive imports are followed through the whole top-level package (`packageX`). If
+  `packageX` is a namespace package, that includes all installed packages in the namespace.
 - Files that cannot be parsed are skipped with a warning.
 
 Violations are collected and reported by the pytest plugin, so one test can report more than
