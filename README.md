@@ -50,7 +50,9 @@ def test_rule_basic():
 - `.should_import()` and `.should_not_import()` can be combined and can occur multiple
   times.
 - `.may_import()` can be used in combination with `.should_not_import()`.
-- `.check()` needs either a module object or a string
+- `.check()` needs either a module object or a string. For a subpackage, e.g.
+  `.check("packageX.sub")`, only modules in that subpackage are checked, but their
+  transitive imports are followed through the whole top-level package (`packageX`).
 
 Violations are collected and reported by the pytest plugin, so one test can report more than
 one violated rule. If the plugin is not loaded, `check()` raises an `AssertionError` instead.

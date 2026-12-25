@@ -27,17 +27,28 @@ logger = getLogger(__name__)
 
 
 def collect_imports(package: str | ModuleType, walker: Walker) -> ImportMap:
+    """Collect the imports of all modules in the top-level package of ``package``.
+
+    Transitive imports can leave a subpackage, so its own modules are not enough.
+    """
     if isinstance(package, ModuleType):
         if not hasattr(package, "__path__"):
             raise AttributeError(f"module {package.__name__} does not have __path__")
         package = package.__name__
 
+    if not find_spec(package):
+        raise ModuleNotFoundError(f"Could not find the module {package!r}", name=package)
+
+    toplevel_package = package.partition(".")[0]
     all_imports: ImportMap = {}
-    for name, imports in collect_imports_from_path(package_dir(package), package, walker):
-        direct_imports = {imp for imp in imports if imp != name}
-        if name in all_imports:
-            raise KeyError(f"WTF? duplicate module {name}")
-        all_imports[name] = direct_imports
+    for path in package_dirs(toplevel_package):
+        path_imports: ImportMap = {}
+        for name, imports in collect_imports_from_path(path, toplevel_package, walker):
+            if name in path_imports:
+                raise KeyError(f"WTF? duplicate module {name}")
+            path_imports[name] = {imp for imp in imports if imp != name}
+        # like in Python, the first location wins
+        all_imports = path_imports | all_imports
     return all_imports
 
 
@@ -67,18 +78,17 @@ def walk_toplevel(node: ast.Module) -> Iterator[ast.AST]:
     yield from node.body
 
 
-def package_dir(package: str) -> Path:
+def package_dirs(package: str) -> list[Path]:
     spec = find_spec(package)
     if not spec:
         raise ModuleNotFoundError(f"Could not find the module {package!r}", name=package)
 
-    if spec.origin:
+    if spec.submodule_search_locations:
+        # A namespace package can have more than one location
+        return [Path(location) for location in spec.submodule_search_locations]
+    elif spec.origin:
         # Regular module with an origin file
-        return Path(spec.origin).parent
-    elif spec.submodule_search_locations:
-        # Namespace package or package without __init__.py
-        # Return the first search location
-        return Path(spec.submodule_search_locations[0])
+        return [Path(spec.origin).parent]
     else:
         # Built-in module or C extension without a file location
         raise ValueError(f"Cannot determine package directory for {package!r}")

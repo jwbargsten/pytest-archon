@@ -1,5 +1,7 @@
 import re
 
+import pytest
+
 import pytest_archon
 from pytest_archon import archrule
 from pytest_archon.failure import pop_failures
@@ -236,3 +238,40 @@ def test_resolution_non_existing_module(create_testset):
         ("abcz/moduleC.py", ""),
     )
     archrule("rule exclusion").match("abcz.moduleA").should_import("abcz.moduleC").check("abcz")
+
+
+def test_check_subpackage_follows_imports_through_toplevel_package(create_testset):
+    create_testset(
+        ("abcz/__init__.py", ""),
+        ("abcz/sub/__init__.py", ""),
+        ("abcz/sub/moduleA.py", "import abcz.moduleB"),
+        ("abcz/subother.py", "import socket"),
+        ("abcz/moduleB.py", "import socket"),
+    )
+    rule = archrule("no sockets").match("*").should_not_import("socket")
+
+    rule.check("abcz.sub")
+    # only modules in abcz.sub are candidates
+    assert [f.path for f in pop_failures()] == [("abcz.sub.moduleA", "abcz.moduleB", "socket")]
+
+    rule.check("abcz.sub", only_direct_imports=True)
+    assert not pop_failures()
+
+    with pytest.raises(ModuleNotFoundError):
+        rule.check("abcz.nope")
+
+
+def test_check_namespace_package_with_several_locations(create_testset, tmp_path, monkeypatch):
+    create_testset(
+        ("one/nsabcz/first/moduleA.py", "import nsabcz.second.moduleB"),
+        ("two/nsabcz/second/moduleB.py", "import socket"),
+    )
+    monkeypatch.syspath_prepend(str(tmp_path / "two"))
+    monkeypatch.syspath_prepend(str(tmp_path / "one"))
+    rule = archrule("no sockets").match("*").should_not_import("socket")
+
+    rule.check("nsabcz")
+    assert {f.path[0] for f in pop_failures()} == {"nsabcz.first.moduleA", "nsabcz.second.moduleB"}
+
+    rule.check("nsabcz.second")
+    assert {f.path[0] for f in pop_failures()} == {"nsabcz.second.moduleB"}

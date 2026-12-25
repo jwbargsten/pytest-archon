@@ -185,6 +185,9 @@ class RuleConstraints:
     ) -> None:
         """Check the rule against a package or module.
 
+        Only modules in the given package are checked. Their transitive imports
+        are followed through the whole top-level package.
+
         Violations are reported by the pytest plugin at the end of the test.
         Without the plugin, a ``ModelViolation`` (an ``AssertionError``) is raised.
 
@@ -211,12 +214,14 @@ class RuleConstraints:
             package,
             walker,
         )
+        package_name = package.__name__ if isinstance(package, ModuleType) else package
+        modules = [k for k in all_imports if k == package_name or k.startswith(f"{package_name}.")]
         match_criteria = self.targets.match_criteria
         exclude_criteria = self.targets.exclude_criteria
 
         candidates: list[str] = []
         for mp in match_criteria:
-            candidates.extend(k for k in all_imports.keys() if mp.match(k))
+            candidates.extend(k for k in modules if mp.match(k))
         for ep in exclude_criteria:
             candidates = [k for k in candidates if not ep.match(k)]
 
