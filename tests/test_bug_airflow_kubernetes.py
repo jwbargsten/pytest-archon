@@ -24,7 +24,7 @@ sys.modules.setdefault(full_module_name, module_type)
     )
     from airflow.kubernetes import pod_generator  # noqa: F401
 
-    collected = {name: imports for name, imports in collect_imports_from_path(path, "pkg")}
+    collected = dict(collect_imports_from_path(path, "pkg"))
 
     assert "pkg.mymodule" in collected
     assert "pkg.airflow.kubernetes" in collected

@@ -10,6 +10,8 @@ from pytest_archon.rule import Rule, RuleConstraints, RuleTargets
         (Rule.exclude, RuleTargets.exclude),
         (RuleTargets.should_import, RuleConstraints.should_import),
         (RuleTargets.should_not_import, RuleConstraints.should_not_import),
+        (RuleTargets.should, RuleConstraints.should),
+        (RuleTargets.may_import, RuleConstraints.may_import),
     ],
 )
 def test_docstrings_match(method1, method2):

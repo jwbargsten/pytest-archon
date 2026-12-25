@@ -44,6 +44,10 @@ dev = [
 [tool.ruff]
 line-length=111
 
+[tool.ruff.lint]
+# explicit, because the defaults change between ruff versions
+select = ["E", "F", "I", "UP", "B", "C4"]
+
 [tool.pytest.ini_options]
 pythonpath = [ "src", "tests" ]
 

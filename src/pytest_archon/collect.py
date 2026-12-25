@@ -6,13 +6,13 @@ import re
 import sys
 import warnings
 from collections import deque
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from functools import lru_cache
 from importlib.machinery import EXTENSION_SUFFIXES, SOURCE_SUFFIXES
 from importlib.util import find_spec, resolve_name
 from logging import getLogger
 from pathlib import Path
 from types import ModuleType
-from typing import Callable, Dict, Iterable, Iterator, Sequence, Set
 
 from pytest_archon.core_modules import core_modules
 
@@ -23,7 +23,7 @@ from pytest_archon.core_modules import core_modules
 
 
 Walker = Callable[[ast.Module], Iterator[ast.AST]]
-ImportMap = Dict[str, Set[str]]
+ImportMap = dict[str, set[str]]
 
 MODULE_SUFFIXES = (*SOURCE_SUFFIXES, *EXTENSION_SUFFIXES)
 
@@ -70,9 +70,9 @@ def walk(node: ast.AST) -> Iterator[ast.AST]:
 def walk_runtime(node: ast.AST) -> Iterator[ast.AST]:
     """Skip TYPE_CHECKING markers.
 
-    The check if pretty rudimentary:
+    The check is pretty rudimentary:
     it checks for if statements with either TYPE_CHECKING or
-    <somemod>.TYPECHECKING in the expression.
+    <somemod>.TYPE_CHECKING in the expression.
     """
     todo = deque([node])
     while todo:

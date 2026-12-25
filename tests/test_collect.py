@@ -17,7 +17,7 @@ from pytest_archon.collect import (
 
 def test_collect_modules(create_testset):
     path = create_testset(("mymodule.py", ""))
-    collected = list(name for name, _ in collect_imports_from_path(path, "pkg"))
+    collected = [name for name, _ in collect_imports_from_path(path, "pkg")]
     assert "pkg.mymodule" in collected
 
 

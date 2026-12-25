@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from types import ModuleType
-from typing import Callable, Set
-
 
 from pytest_archon.collect import (
     ImportMap,
@@ -17,8 +16,7 @@ from pytest_archon.collect import (
 )
 from pytest_archon.failure import add_failure, raise_uncollected_failures  # type: ignore[import]
 
-
-ConstraintPredicate = Callable[[str, Set[str], ImportMap], bool]
+ConstraintPredicate = Callable[[str, set[str], ImportMap], bool]
 
 
 @dataclass
@@ -93,7 +91,7 @@ class RuleTargets:
         """Define a constraint that the defined modules should
         not import modules that match the given pattern.
 
-        Keep in mind that module dependencies are checked transtively.
+        Keep in mind that module dependencies are checked transitively.
 
         E.g. 'mymodule.submodule', 'mymodule.*'
         """
@@ -118,16 +116,17 @@ class RuleTargets:
         """Define a constraint that the defined modules should
         import modules that match the given pattern.
 
-        Keep in mind that module dependencies are checked transtively.
+        Keep in mind that module dependencies are checked transitively.
 
         E.g. 'mymodule.submodule', 'mymodule.*'
         """
         return RuleConstraints(self.rule, self).should_import(*pattern, **kwargs)
 
     def may_import(self, *pattern: str, **kwargs) -> RuleConstraints:
-        """Loosen the constraints from should_import and
-        should_not_import: modules matching may_import are
-        excluded/ignored from the constraint check.
+        """Loosen the constraints from should_not_import: imports
+        matching may_import are not reported as forbidden.
+
+        This does not apply to imports done by the matching modules.
         """
         return RuleConstraints(self.rule, self).may_import(*pattern, **kwargs)
 
@@ -145,7 +144,7 @@ class RuleConstraints:
         """Define a constraint that the defined modules should
         not import modules that match the given pattern.
 
-        Keep in mind that module dependencies are checked transtively.
+        Keep in mind that module dependencies are checked transitively.
 
         E.g. 'mymodule.submodule', 'mymodule.*'
         """
@@ -156,21 +155,34 @@ class RuleConstraints:
         """Define a constraint that the defined modules should
         import modules that match the given pattern.
 
-        Keep in mind that module dependencies are checked transtively.
+        Keep in mind that module dependencies are checked transitively.
 
         E.g. 'mymodule.submodule', 'mymodule.*'
         """
         self.required.extend(_as_rule_patterns(self.rule.use_regex, pattern))
         return self
 
-    def should(self, pred: ConstraintPredicate, name=None):
+    def should(self, pred: ConstraintPredicate, name=None) -> RuleConstraints:
+        """Define a constraint using a supplied function/predicate.
+
+        If the predicate function returns ``False``, the constraint is
+        considered as being violated.
+
+        :param pred: a function with the signature
+            ``pred(module, direct_imports, all_imports)``
+        :type pred: ConstraintPredicate
+        :param name: An optional name for this constraint. If omitted,
+            the name will be inferred from the predicate function.
+        :rtype: RuleConstraints
+        """
         self.constraint_preds.append((pred, name or getattr(pred, "__name__", repr(pred))))
         return self
 
     def may_import(self, *pattern: str) -> RuleConstraints:
-        """Loosen the constraints from should_import and
-        should_not_import: modules matching may_import are
-        excluded/ignored from the constraint check.
+        """Loosen the constraints from should_not_import: imports
+        matching may_import are not reported as forbidden.
+
+        This does not apply to imports done by the matching modules.
         """
         self.ignored.extend(_as_rule_patterns(self.rule.use_regex, pattern))
         return self

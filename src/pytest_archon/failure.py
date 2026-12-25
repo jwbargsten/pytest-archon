@@ -28,7 +28,6 @@ _collectors: set[object] = set()
 
 
 def add_failure(rule_name, rule_comment, reason, path: list[str] | None = None):
-    global _failures
     _failures.append(Failure(rule_name, rule_comment, reason, tuple(path) if path else ()))
 
 

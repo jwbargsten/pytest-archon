@@ -41,6 +41,13 @@ def test_rule_basic():
     )
 ```
 
+The plugin also provides `archrule` as a fixture, so you can use it without the import:
+
+```python
+def test_rule_with_fixture(archrule):
+    archrule("name").match("packageX.*").should_not_import("packageY").check("packageX")
+```
+
 - To match the modules and constraints,
   [fnmatch](https://docs.python.org/3/library/fnmatch.html) syntax is used (the
   default). You can also use
@@ -99,9 +106,10 @@ def test_domain():
     # (the domain model should be standing on its own and be used by other modules)
     (
         archrule("domain", comment="domain does not import any other submodules")
-        .match("packageX.domain*") # matches packageX.domain and packageX.domain.*
-        .should_not_import("packageX*")
-        .may_import("packageX.domain.*")
+        # "packageX.domain*" would also match e.g. packageX.domain_utils
+        .match("packageX.domain", "packageX.domain.*")
+        .should_not_import("packageX", "packageX.*")
+        .may_import("packageX.domain", "packageX.domain.*")
         .check("packageX")
     )
 ```
@@ -122,8 +130,8 @@ def test_utils_are_shared():
     def have_at_least_two_users(util_module, direct_imports, all_imports):
         # iterate through all imports and find modules using the util_module in question
         users = [k for k, v in all_imports.items() if util_module in v]
-        # return True if more than two modules use the util_module
-        return len(users) > 2
+        # return True if at least two modules use the util_module
+        return len(users) >= 2
 
     archrule("util_is_shared").match("pkg.util").should(have_at_least_two_users).check("pkg")
 ```
