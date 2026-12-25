@@ -10,11 +10,10 @@ authors = [
     { name = "Joachim Bargsten", email = "jw@bargsten.org" }
 ]
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "Apache Software License" }
 classifiers = [
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -53,7 +52,7 @@ line-length=111
 select = ["E", "F", "I", "UP", "B", "C4"]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 
 [tool.pytest.ini_options]
 pythonpath = [ "src", "tests" ]
