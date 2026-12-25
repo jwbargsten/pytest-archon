@@ -28,12 +28,7 @@ def test_no_circular_dependencies_passes(create_testset):
         ("acyc/b.py", "from acyc import c"),
         ("acyc/c.py", ""),
     )
-    (
-        archrule("no circular imports")
-        .match("acyc*")
-        .should(no_cycle)
-        .check("acyc", only_toplevel_imports=True)
-    )
+    (archrule("no circular imports").match("acyc*").should(no_cycle).check("acyc", only_toplevel_imports=True))
 
 
 def test_no_circular_dependencies_detects_cycle(create_testset):
@@ -67,9 +62,4 @@ def test_function_local_import_breaks_cycle(create_testset):
             """,
         ),
     )
-    (
-        archrule("no circular imports")
-        .match("loc*")
-        .should(no_cycle)
-        .check("loc", only_toplevel_imports=True)
-    )
+    (archrule("no circular imports").match("loc*").should(no_cycle).check("loc", only_toplevel_imports=True))
