@@ -90,6 +90,8 @@ are performed.
 
 - `import packageX.sub.mod` also runs `packageX/sub/__init__.py`. Imports done there are not
   attributed to the importing module.
+- Namespace packages (without `__init__.py`) are supported, also if they are split over several
+  directories. The old `pkgutil.extend_path` style is not: only the first directory is read.
 - Dynamic imports (`importlib.import_module("x")`, `__import__("x")`) are not detected.
 - `skip_type_checking=True` only recognises `if TYPE_CHECKING` and `if <module>.TYPE_CHECKING`,
   not combinations like `if TYPE_CHECKING and ...`.
