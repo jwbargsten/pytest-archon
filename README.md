@@ -90,6 +90,22 @@ def test_domain():
     )
 ```
 
+### Ban imports
+
+```python
+def test_portable_sqlalchemy():
+    (
+        archrule("portable_sqlalchemy", comment="Use only portable SQLAlchemy types, not dialect-specific ones")
+        .match("*")
+        .should_not_import("sqlalchemy.dialects.postgresql")
+        .should_not_import("sqlalchemy.dialects.mysql")
+        .should_not_import("sqlalchemy.dialects.oracle")
+        .should_not_import("sqlalchemy.dialects.mssql")
+        .should_not_import("sqlalchemy.dialects.sqlite")
+        .check("my_module")
+    )
+```
+
 ### `util` module is used at more than one place
 
 You can also supply custom constraints as predicate functions.
@@ -111,6 +127,49 @@ def test_utils_are_shared():
 
     archrule("util_is_shared").match("pkg.util").should(have_at_least_two_users).check("pkg")
 ```
+
+### Detect circular imports
+
+A custom predicate can also walk the transitive import graph. The example below
+fails the test if any module in the `mypkg` package transitively imports itself,
+and reports the cycle path:
+
+```python
+import pytest
+
+from pytest_archon import archrule
+
+
+def no_cycle(module, _direct_imports, all_imports):
+    stack: list[tuple[str, tuple[str, ...]]] = [(module, (module,))]
+    seen = {module}
+    while stack:
+        current, path = stack.pop()
+        for imp in all_imports.get(current, ()):
+            if imp == module:
+                pytest.fail(
+                    f"circular import: {' -> '.join(path + (imp,))}",
+                    pytrace=False,
+                )
+            if imp in seen or imp not in all_imports:
+                continue
+            seen.add(imp)
+            stack.append((imp, path + (imp,)))
+    return True
+
+
+def test_no_circular_dependencies():
+    (
+        archrule("no circular imports")
+        .match("mypkg*")
+        .should(no_cycle)
+        .check("mypkg", only_toplevel_imports=True)
+    )
+```
+
+Using `only_toplevel_imports=True` mirrors what Python's import machinery
+actually evaluates at module load time, so cycles broken by function-local
+imports are correctly ignored.
 
 ## See also
 
