@@ -150,3 +150,32 @@ def test_recurse_imports():
     res = list(recurse_imports("a", all_imports))
 
     assert res == [("a", "b"), ("a", "b", "c"), ("a", "b", "c", "e"), ("a", "b", "d"), ("a", "c")]
+
+
+def test_recurse_imports_does_not_return_to_start():
+    all_imports = {"a": ["b"], "b": ["a", "c"], "c": ["b"]}
+    assert list(recurse_imports("a", all_imports)) == [("a", "b"), ("a", "b", "c"), ("a", "b", "c", "b")]
+
+
+def test_collect_skips_files_that_cannot_be_imported(create_testset):
+    path = create_testset(
+        ("package/__init__.py", ""),
+        ("package/broken.py", "print 'python 2'"),
+        ("package/directory.py/data.txt", ""),
+        # the package wins over the module, like in Python
+        ("package/both.py", "import json"),
+        ("package/both/__init__.py", "import socket"),
+    )
+
+    with pytest.warns(UserWarning, match=r"broken\.py"):
+        collected = collect_imports_from_path(path / "package", "package")
+
+    assert sorted((name, *imports) for name, imports in collected) == [
+        ("package",),
+        ("package.both", "socket"),
+    ]
+
+
+def test_resolve_blocked_module(monkeypatch):
+    monkeypatch.setitem(sys.modules, "package.blocked", None)
+    assert resolve_module_or_object_by_path("package.blocked") == "package.blocked"

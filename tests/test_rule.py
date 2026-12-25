@@ -1,4 +1,5 @@
 import re
+import sys
 
 import pytest
 
@@ -260,6 +261,9 @@ def test_check_subpackage_follows_imports_through_toplevel_package(create_testse
     with pytest.raises(ModuleNotFoundError):
         rule.check("abcz.nope")
 
+    # the checked code is only read, not executed
+    assert "abcz" not in sys.modules
+
 
 def test_check_namespace_package_with_several_locations(create_testset, tmp_path, monkeypatch):
     create_testset(
@@ -275,3 +279,32 @@ def test_check_namespace_package_with_several_locations(create_testset, tmp_path
 
     rule.check("nsabcz.second")
     assert {f.path[0] for f in pop_failures()} == {"nsabcz.second.moduleB"}
+
+
+def test_module_in_cycle_does_not_import_itself(create_testset):
+    create_testset(
+        ("abcz/__init__.py", ""),
+        ("abcz/moduleA.py", "import abcz.moduleB"),
+        ("abcz/moduleB.py", "import abcz.moduleA"),
+    )
+    rule = archrule("cycle").match("abcz.moduleA")
+
+    rule.should_not_import("abcz.moduleA").check("abcz")
+    assert not pop_failures()
+
+    rule.should_import("abcz.moduleA").check("abcz")
+    assert len(pop_failures()) == 1
+
+
+def test_predicate_gets_all_imports_with_only_direct_imports(create_testset):
+    create_testset(
+        ("abcz/__init__.py", ""),
+        ("abcz/util.py", ""),
+        ("abcz/moduleA.py", "import abcz.util"),
+    )
+
+    def is_used(module, direct_imports, all_imports):
+        return any(module in imports for imports in all_imports.values())
+
+    archrule("used").match("abcz.util").should(is_used).check("abcz", only_direct_imports=True)
+    assert not pop_failures()

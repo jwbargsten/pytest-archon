@@ -53,6 +53,7 @@ def test_rule_basic():
 - `.check()` needs either a module object or a string. For a subpackage, e.g.
   `.check("packageX.sub")`, only modules in that subpackage are checked, but their
   transitive imports are followed through the whole top-level package (`packageX`).
+- Files that cannot be parsed are skipped with a warning.
 
 Violations are collected and reported by the pytest plugin, so one test can report more than
 one violated rule. If the plugin is not loaded, `check()` raises an `AssertionError` instead.

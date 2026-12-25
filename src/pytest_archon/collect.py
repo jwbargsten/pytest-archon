@@ -4,6 +4,7 @@ import ast
 import os
 import re
 import sys
+import warnings
 from collections import deque
 from functools import lru_cache
 from importlib.util import find_spec, resolve_name
@@ -36,9 +37,6 @@ def collect_imports(package: str | ModuleType, walker: Walker) -> ImportMap:
             raise AttributeError(f"module {package.__name__} does not have __path__")
         package = package.__name__
 
-    if not find_spec(package):
-        raise ModuleNotFoundError(f"Could not find the module {package!r}", name=package)
-
     toplevel_package = package.partition(".")[0]
     all_imports: ImportMap = {}
     for path in package_dirs(toplevel_package):
@@ -49,6 +47,10 @@ def collect_imports(package: str | ModuleType, walker: Walker) -> ImportMap:
             path_imports[name] = {imp for imp in imports if imp != name}
         # like in Python, the first location wins
         all_imports = path_imports | all_imports
+
+    # find_spec would import the parent packages of a subpackage
+    if not any(name == package or name.startswith(f"{package}.") for name in all_imports):
+        raise ModuleNotFoundError(f"Could not find the module {package!r}", name=package)
     return all_imports
 
 
@@ -100,12 +102,20 @@ def collect_imports_from_path(
 ) -> frozenset[tuple[str, frozenset[str]]]:
     def _collect(py_file):
         module_name = path_to_module(py_file, path, package)
-        tree = ast.parse(py_file.read_bytes())
+        try:
+            tree = ast.parse(py_file.read_bytes(), filename=str(py_file))
+        except (SyntaxError, ValueError) as ex:
+            warnings.warn(f"Skipping {py_file}, it cannot be parsed: {ex}", stacklevel=2)
+            return None
         parent_package = module_name if py_file.stem == "__init__" else module_name.rpartition(".")[0]
         imports = extract_imports_ast(walker(tree), parent_package)
         return module_name, frozenset(imports)
 
-    return frozenset(_collect(py_file) for py_file in Path(path).glob("**/*.py"))
+    py_files = {py_file for py_file in Path(path).glob("**/*.py") if py_file.is_file()}
+    # like in Python, the package foo/__init__.py wins over the module foo.py
+    shadowed = {py_file for py_file in py_files if py_file.with_suffix("") / "__init__.py" in py_files}
+    collected = (_collect(py_file) for py_file in py_files - shadowed)
+    return frozenset(module for module in collected if module)
 
 
 def path_to_module(module_path: Path, base_path: Path, package=None) -> str:
@@ -209,7 +219,8 @@ def resolve_module_or_object_by_path(fqname: str) -> str:
     if fqname in sys.modules:
         module = sys.modules[fqname]
         if module is None:
-            return None
+            # the import is blocked
+            return fqname
         try:
             spec = module.__spec__
         except AttributeError:
@@ -265,6 +276,9 @@ def recurse_imports(module: str, all_imports: ImportMap) -> Iterable[Sequence[st
 
         seen.add(mod)
         for imp in all_imports[mod]:
+            if imp == module:
+                # an import cycle, a module does not import itself
+                continue
             new_path = path + (imp,)
             yield new_path
             yield from recurse(new_path)

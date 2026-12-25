@@ -258,7 +258,7 @@ class RuleConstraints:
                     path,
                 )
 
-            for constraint in self._find_constraint_predicates(candidate, import_map):
+            for constraint in self._find_constraint_predicates(candidate, all_imports):
                 add_failure(
                     rule_name,
                     rule_comment,
