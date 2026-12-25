@@ -7,8 +7,9 @@ The findings describe that commit, including its line numbers.
 For M4, standalone modules are rejected with a clear error, because there is no use case for them. The limits listed
 under Low are now documented in the README. H4 was fixed along with H2, because the
 H2 fix would otherwise have exposed stdlib imports such as `from multiprocessing import Process` to it. Python 3.8 and 3.9
-are no longer supported, so the bundled module lists are gone. D1 to D7 and T2 are
-fixed as well. Open: the other tooling findings.
+are no longer supported, so the bundled module lists are gone. D1 to D7 and T2 to T7
+are fixed as well. T1 is not a bug: `make test` never installs anything, by design. The tests also pass with pytest
+7.2.0, 7.4 and 8.
 
 **Method.** I read the code, then ran a small throwaway package or test file against each suspicion. Everything is
 reproduced unless marked *(by reading)*. Environment: macOS, Python 3.15.3, pytest 9.2.0. Some checks were repeated on

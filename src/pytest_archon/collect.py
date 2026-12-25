@@ -13,6 +13,7 @@ from importlib.util import find_spec, resolve_name
 from logging import getLogger
 from pathlib import Path
 from types import ModuleType
+from typing import TypeGuard
 
 from pytest_archon.core_modules import core_modules
 
@@ -173,7 +174,7 @@ def extract_imports_ast(nodes: Iterator[ast.AST], package: str, resolve=True) ->
                     yield fqname
 
 
-def type_checking_clause(node: ast.AST) -> bool:
+def type_checking_clause(node: ast.AST) -> TypeGuard[ast.If]:
     return isinstance(node, ast.If) and (
         (isinstance(node.test, ast.Name) and node.test.id == "TYPE_CHECKING")
         or (isinstance(node.test, ast.Attribute) and node.test.attr == "TYPE_CHECKING")
@@ -259,7 +260,7 @@ def contains_modules(directory: str) -> bool:
 def recurse_imports(module: str, all_imports: ImportMap) -> Iterable[Sequence[str]]:
     """Yield the path to each direct and transitive import, shortest paths first."""
     seen = {module}
-    todo = deque([(module,)])
+    todo: deque[tuple[str, ...]] = deque([(module,)])
     while todo:
         path = todo.popleft()
         for imp in sorted(all_imports.get(path[-1], ())):
