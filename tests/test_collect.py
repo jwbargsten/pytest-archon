@@ -1,4 +1,7 @@
+import sys
 from pathlib import Path
+
+import pytest
 
 from pytest_archon.collect import (
     collect_imports_from_path,
@@ -75,6 +78,33 @@ def test_relative_imports(create_testset):
     assert "package.importme" in module_names
 
 
+def test_relative_imports_in_package_init(create_testset):
+    path = create_testset(
+        ("package/__init__.py", "from .top import a"),
+        ("package/top.py", "a = 1"),
+        ("package/sub/__init__.py", "from .mod import b\nfrom ..top import a"),
+        ("package/sub/mod.py", "b = 1"),
+        ("package/sub/deep/__init__.py", "from .. import mod\nfrom ... import top"),
+    )
+
+    collected = dict(collect_imports_from_path(path / "package", "package"))
+
+    assert collected["package"] == {"package.top"}
+    assert collected["package.sub"] == {"package.sub.mod", "package.top"}
+    assert collected["package.sub.deep"] == {"package.sub.mod", "package.top"}
+
+
+def test_relative_import_beyond_toplevel_is_skipped(create_testset):
+    path = create_testset(
+        ("package/__init__.py", ""),
+        ("package/module.py", "from .. import nope\nimport socket"),
+    )
+
+    collected = dict(collect_imports_from_path(path / "package", "package"))
+
+    assert collected["package.module"] == {"socket"}
+
+
 def test_namespace_pkgs(create_testset):
     create_testset(
         ("package/__init__.py", ""),
@@ -90,9 +120,29 @@ def test_resolve_module_or_object_by_spec():
     assert res == "fnmatch"
 
 
-def test_resolve_module_or_object_by_path():
-    res = resolve_module_or_object_by_path("fnmatch.fnmatch")
-    assert res == "fnmatch"
+@pytest.mark.parametrize(
+    "fqname, expected",
+    [
+        ("fnmatch.fnmatch", "fnmatch"),
+        ("sys.path", "sys"),
+        ("concurrent.futures", "concurrent.futures"),
+        ("concurrent.futures.Future", "concurrent.futures"),
+        ("logging.handlers", "logging.handlers"),
+        ("logging.getLogger", "logging"),
+        ("os.path", "os.path"),
+        ("os.path.join", "os.path"),
+        ("collections.abc", "collections.abc"),
+        # multiprocessing/process.py exists, which matters on case-insensitive filesystems
+        ("multiprocessing.Process", "multiprocessing"),
+    ],
+)
+def test_resolve_module_or_object_by_path(fqname, expected):
+    assert resolve_module_or_object_by_path(fqname) == expected
+
+
+def test_resolve_stdlib_module_of_other_platform():
+    missing = "winreg" if sys.platform != "win32" else "fcntl"
+    assert resolve_module_or_object_by_path(f"{missing}.something") == missing
 
 
 def test_recurse_imports():

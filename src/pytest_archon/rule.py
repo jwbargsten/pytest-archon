@@ -15,7 +15,7 @@ from pytest_archon.collect import (
     walk_runtime,
     walk_toplevel,
 )
-from pytest_archon.failure import add_failure  # type: ignore[import]
+from pytest_archon.failure import add_failure, raise_uncollected_failures  # type: ignore[import]
 
 
 ConstraintPredicate = Callable[[str, Set[str], ImportMap], bool]
@@ -185,6 +185,9 @@ class RuleConstraints:
     ) -> None:
         """Check the rule against a package or module.
 
+        Violations are reported by the pytest plugin at the end of the test.
+        Without the plugin, a ``ModelViolation`` (an ``AssertionError``) is raised.
+
         Options:
 
         skip_type_checking:
@@ -226,6 +229,7 @@ class RuleConstraints:
                 f"NO CANDIDATES MATCHED. Match criteria: {match_criteria_pretty}, "
                 f"exclude_criteria: {exclude_criteria_pretty}",
             )
+            raise_uncollected_failures()
             return
 
         candidates = sorted(candidates)
@@ -256,6 +260,8 @@ class RuleConstraints:
                     f"module '{candidate}' VIOLATED constraint '{constraint}'",
                     ["."],
                 )
+
+        raise_uncollected_failures()
 
     def _find_required_constraints(self, module: str, all_imports: ImportMap):
         for constraint in self.required:

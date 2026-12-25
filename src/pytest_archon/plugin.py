@@ -1,13 +1,18 @@
-from itertools import groupby
-from operator import attrgetter
-
 import pytest
 from _pytest._code.code import ExceptionInfo
 
-from pytest_archon.failure import pop_failures
+from pytest_archon.failure import format_failures, pop_failures, start_collecting, stop_collecting
 from pytest_archon.rule import archrule
 
 from _pytest.skipping import xfailed_key
+
+
+def pytest_configure(config):
+    start_collecting(config)
+
+
+def pytest_unconfigure(config):
+    stop_collecting(config)
 
 
 @pytest.fixture(name="archrule")
@@ -38,18 +43,3 @@ def pytest_runtest_makereport(item, call):
         except AssertionError:
             excinfo = ExceptionInfo.from_current()
         call.excinfo = excinfo
-
-
-def format_failures(failures):
-    longrepr = []
-    for rule_name, rule_failures in groupby(failures, attrgetter("rule_name")):
-        longrepr.append(f"FAILED Rule '{rule_name}':")
-        for reason, reason_failures in groupby(rule_failures, attrgetter("reason")):
-            longrepr.append(f"- {reason}")
-            for path in set(f.path for f in reason_failures):
-                longrepr.append(f"    from {' ↣ '.join(path)}")
-    return "\n".join(longrepr)
-
-
-class ModelViolation(AssertionError):
-    pass

@@ -52,6 +52,9 @@ def test_rule_basic():
 - `.may_import()` can be used in combination with `.should_not_import()`.
 - `.check()` needs either a module object or a string
 
+Violations are collected and reported by the pytest plugin, so one test can report more than
+one violated rule. If the plugin is not loaded, `check()` raises an `AssertionError` instead.
+
 The `check()` method can have a few optional parameters, that alter the way the checks
 are performed.
 

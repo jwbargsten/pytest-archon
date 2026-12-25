@@ -10,12 +10,10 @@ authors = [
     { name = "Joachim Bargsten", email = "jw@bargsten.org" }
 ]
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.10"
 license = { text = "Apache Software License" }
 classifiers = [
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.8",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "License :: OSI Approved :: Apache Software License",
@@ -42,9 +40,6 @@ dev = [
 ]
 
 [tool.setuptools_scm]
-
-[tool.setuptools.package-data]
-"pytest_archon.assets" = ["*.txt"]
 
 [tool.ruff]
 line-length=111

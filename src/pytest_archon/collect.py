@@ -6,7 +6,7 @@ import re
 import sys
 from collections import deque
 from functools import lru_cache
-from importlib.util import find_spec
+from importlib.util import find_spec, resolve_name
 from logging import getLogger
 from pathlib import Path
 from types import ModuleType
@@ -55,7 +55,10 @@ def walk_runtime(node: ast.AST) -> Iterator[ast.AST]:
     todo = deque([node])
     while todo:
         node = todo.popleft()
-        if not type_checking_clause(node):
+        if type_checking_clause(node):
+            # the else branch is executed at runtime
+            todo.extend(node.orelse)
+        else:
             todo.extend(ast.iter_child_nodes(node))
             yield node
 
@@ -88,7 +91,8 @@ def collect_imports_from_path(
     def _collect(py_file):
         module_name = path_to_module(py_file, path, package)
         tree = ast.parse(py_file.read_bytes())
-        imports = extract_imports_ast(walker(tree), module_name)
+        parent_package = module_name if py_file.stem == "__init__" else module_name.rpartition(".")[0]
+        imports = extract_imports_ast(walker(tree), parent_package)
         return module_name, frozenset(imports)
 
     return frozenset(_collect(py_file) for py_file in Path(path).glob("**/*.py"))
@@ -117,7 +121,14 @@ def extract_imports_ast(nodes: Iterator[ast.AST], package: str, resolve=True) ->
                 yield alias.name
         elif isinstance(node, ast.ImportFrom):
             for alias in node.names:
-                fqname = resolve_import_from(alias.name, node.module, package=package, level=node.level)
+                try:
+                    fqname = resolve_import_from(alias.name, node.module, package=package, level=node.level)
+                except ImportError:
+                    logger.warning(
+                        f"Skipping relative import of {alias.name} in package {package!r}:"
+                        " it goes beyond the top-level package."
+                    )
+                    continue
                 if resolve:
                     try:
                         yield resolve_module_or_object_by_path(fqname)
@@ -138,34 +149,16 @@ def type_checking_clause(node: ast.AST) -> bool:
     )
 
 
-# TODO replace with importlib.util.resolve_name ?
 def resolve_import_from(
     name: str, module: str | None = None, package: str | None = None, level: int = 0
 ) -> str:
-    if not level:
-        # absolute import
-        if name == "*":
-            assert module
-            return module
-        return name if module is None else f"{module}.{name}"
+    """Resolve ``from <module> import <name>`` to a full name.
 
-    # taken from importlib._bootstrap._resolve_name
-    assert package
-    bits = package.rsplit(".", level)
-    if len(bits) < level:
-        raise ImportError("attempted relative import beyond top-level package")
-    base = bits[0]
-
-    # relative import
-    if module is None:
-        # from . import moduleX
-        prefix = base
-    else:
-        # from .moduleZ import moduleX
-        prefix = f"{base}.{module}"
-    if name == "*":
-        return prefix
-    return f"{prefix}.{name}"
+    ``package`` is the package containing the importing module. For an
+    ``__init__.py`` that is the package itself.
+    """
+    prefix = resolve_name("." * level + (module or ""), package)
+    return prefix if name == "*" else f"{prefix}.{name}"
 
 
 # I'm not sure what to do with this function.
@@ -198,16 +191,9 @@ def resolve_module_or_object_by_path(fqname: str) -> str:
     if "." not in fqname:
         return fqname
 
-    if fqname in core_modules():
-        return fqname
-
     parts = fqname.split(".")
     head = parts[0]
     parent_name = ".".join(parts[:-1])
-
-    # shortcut to deal with e.g. from __future__ import annotations
-    if parent_name in core_modules():
-        return parent_name
 
     # taken from importlib.util.find_spec
     if fqname in sys.modules:
@@ -225,6 +211,9 @@ def resolve_module_or_object_by_path(fqname: str) -> str:
 
     spec = find_spec(head)
     if not spec:
+        if head in core_modules():
+            # stdlib module that is not available here, e.g. winreg on Linux
+            return parent_name
         raise ModuleNotFoundError(f"could not find the module {head} to resolve {fqname}", name=head)
 
     has_no_submodules = (
@@ -236,14 +225,20 @@ def resolve_module_or_object_by_path(fqname: str) -> str:
         return head
 
     if has_no_submodules:
+        if parent_name in sys.modules:
+            # a module that pretends to be a submodule, e.g. os.path
+            return parent_name
         raise ModuleNotFoundError(f"could not find the module {head} to resolve {fqname}", name=head)
 
     assert spec.submodule_search_locations
     for base_path in spec.submodule_search_locations:
-        init = os.path.join(base_path, *(parts[1:] + ["__init__.py"]))
-        dir = os.path.join(base_path, *parts[1:])
-        direct = os.path.join(base_path, *parts[1:]) + ".py"
-        if os.path.exists(init) or os.path.exists(direct) or os.path.isdir(dir):
+        parent_dir = os.path.join(base_path, *parts[1:-1])
+        if not os.path.isdir(parent_dir):
+            continue
+        # os.path.exists would find user.py for User on case-insensitive filesystems
+        entries = os.listdir(parent_dir)
+        is_dir = parts[-1] in entries and os.path.isdir(os.path.join(parent_dir, parts[-1]))
+        if is_dir or f"{parts[-1]}.py" in entries:
             # we have a module
             return fqname
     # we imported an object, return "parent"

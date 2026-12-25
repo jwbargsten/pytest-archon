@@ -77,6 +77,24 @@ def test_skip_typing_dot_type_checking_marker():
     assert "sys" in imports
 
 
+def test_skip_type_checking_keeps_else_branches():
+    code = dedent(
+        """\
+        from typing import TYPE_CHECKING
+        if TYPE_CHECKING:
+            import json
+        elif True:
+            import socket
+        else:
+            import csv
+        """
+    )
+
+    imports = set(extract_imports_ast(walk_runtime(ast.parse(code)), ""))
+
+    assert imports == {"typing", "socket", "csv"}
+
+
 def test_parse_relative_imports(create_testset, monkeypatch):
     path = create_testset(
         ("pkgA/subpkg2/moduleZ.py", ""),
@@ -110,7 +128,7 @@ def test_parse_relative_imports(create_testset, monkeypatch):
 
     monkeypatch.syspath_prepend(path)
     root = ast.parse(code)
-    imports = set(extract_imports_ast(walk(root), "pkgA.subpkg1.subpkg1a"))
+    imports = set(extract_imports_ast(walk(root), package="pkgA.subpkg1"))
 
     assert imports == {
         "datetime",
