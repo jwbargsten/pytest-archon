@@ -1,14 +1,17 @@
+import importlib
 import sys
+from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 
 import pytest
 
 from pytest_archon.collect import (
+    collect_imports,
     collect_imports_from_path,
     path_to_module,
     recurse_imports,
     resolve_module_or_object_by_path,
-    resolve_module_or_object_by_spec,
+    walk,
 )
 
 
@@ -115,11 +118,6 @@ def test_namespace_pkgs(create_testset):
     assert res == "package.initless.module"
 
 
-def test_resolve_module_or_object_by_spec():
-    res = resolve_module_or_object_by_spec("fnmatch.fnmatch")
-    assert res == "fnmatch"
-
-
 @pytest.mark.parametrize(
     "fqname, expected",
     [
@@ -149,7 +147,13 @@ def test_recurse_imports():
     all_imports = {"a": ["b", "c"], "b": ["c", "d"], "c": ["e"]}
     res = list(recurse_imports("a", all_imports))
 
-    assert res == [("a", "b"), ("a", "b", "c"), ("a", "b", "c", "e"), ("a", "b", "d"), ("a", "c")]
+    # shortest paths first
+    assert res == [("a", "b"), ("a", "c"), ("a", "b", "c"), ("a", "b", "d"), ("a", "c", "e")]
+
+
+def test_recurse_imports_long_chain():
+    all_imports = {f"m{i}": {f"m{i + 1}"} for i in range(2000)}
+    assert len(list(recurse_imports("m0", all_imports))) == 2000
 
 
 def test_recurse_imports_does_not_return_to_start():
@@ -179,3 +183,41 @@ def test_collect_skips_files_that_cannot_be_imported(create_testset):
 def test_resolve_blocked_module(monkeypatch):
     monkeypatch.setitem(sys.modules, "package.blocked", None)
     assert resolve_module_or_object_by_path("package.blocked") == "package.blocked"
+
+
+def test_resolve_compiled_modules_and_data_directories(create_testset):
+    create_testset(
+        ("package/__init__.py", "data = 1"),
+        (f"package/_compiled{EXTENSION_SUFFIXES[0]}", ""),
+        ("package/data/values.json", ""),
+        ("package/namespace/deep/module.py", ""),
+    )
+
+    assert resolve_module_or_object_by_path("package._compiled") == "package._compiled"
+    assert resolve_module_or_object_by_path("package.data") == "package"
+    assert resolve_module_or_object_by_path("package.namespace") == "package.namespace"
+
+
+def test_collect_notices_changed_files(create_testset):
+    path = create_testset(("package/module.py", "import json"))
+    assert dict(collect_imports_from_path(path / "package", "package")) == {"package.module": {"json"}}
+
+    create_testset(("package/module.py", "import socket"), ("package/new.py", ""))
+    assert dict(collect_imports_from_path(path / "package", "package")) == {
+        "package.module": {"socket"},
+        "package.new": set(),
+    }
+
+
+@pytest.mark.parametrize("as_object", [False, True])
+def test_collect_single_module(create_testset, as_object):
+    create_testset(("single_abcz.py", "import socket"), ("sibling_abcz.py", "import json"))
+    module = importlib.import_module("single_abcz") if as_object else "single_abcz"
+
+    assert collect_imports(module, walk) == {"single_abcz": {"socket"}}
+
+
+@pytest.mark.parametrize("module", ["sys", "zipimport"])
+def test_collect_module_without_source(module):
+    with pytest.raises(ValueError, match=module):
+        collect_imports(module, walk)

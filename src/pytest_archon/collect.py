@@ -7,6 +7,7 @@ import sys
 import warnings
 from collections import deque
 from functools import lru_cache
+from importlib.machinery import EXTENSION_SUFFIXES, SOURCE_SUFFIXES
 from importlib.util import find_spec, resolve_name
 from logging import getLogger
 from pathlib import Path
@@ -24,6 +25,8 @@ from pytest_archon.core_modules import core_modules
 Walker = Callable[[ast.Module], Iterator[ast.AST]]
 ImportMap = Dict[str, Set[str]]
 
+MODULE_SUFFIXES = (*SOURCE_SUFFIXES, *EXTENSION_SUFFIXES)
+
 logger = getLogger(__name__)
 
 
@@ -31,22 +34,32 @@ def collect_imports(package: str | ModuleType, walker: Walker) -> ImportMap:
     """Collect the imports of all modules in the top-level package of ``package``.
 
     Transitive imports can leave a subpackage, so its own modules are not enough.
+    A module outside of a package is collected on its own.
     """
     if isinstance(package, ModuleType):
-        if not hasattr(package, "__path__"):
-            raise AttributeError(f"module {package.__name__} does not have __path__")
         package = package.__name__
 
     toplevel_package = package.partition(".")[0]
+    spec = find_spec(toplevel_package)
+    if not spec:
+        raise ModuleNotFoundError(f"Could not find the module {package!r}", name=package)
+
     all_imports: ImportMap = {}
-    for path in package_dirs(toplevel_package):
-        path_imports: ImportMap = {}
-        for name, imports in collect_imports_from_path(path, toplevel_package, walker):
-            if name in path_imports:
-                raise KeyError(f"WTF? duplicate module {name}")
-            path_imports[name] = {imp for imp in imports if imp != name}
-        # like in Python, the first location wins
-        all_imports = path_imports | all_imports
+    if spec.submodule_search_locations:
+        # a namespace package can have more than one location
+        for path in spec.submodule_search_locations:
+            path_imports: ImportMap = {}
+            for name, imports in collect_imports_from_path(Path(path), toplevel_package, walker):
+                if name in path_imports:
+                    raise KeyError(f"WTF? duplicate module {name}")
+                path_imports[name] = {imp for imp in imports if imp != name}
+            # like in Python, the first location wins
+            all_imports = path_imports | all_imports
+    elif spec.has_location and spec.origin and spec.origin.endswith(".py"):
+        for name, imports in collect_imports_from_file(Path(spec.origin), toplevel_package, walker):
+            all_imports[name] = {imp for imp in imports if imp != name}
+    else:
+        raise ValueError(f"Cannot check {package!r}, it has no Python source file ({spec.origin})")
 
     # find_spec would import the parent packages of a subpackage
     if not any(name == package or name.startswith(f"{package}.") for name in all_imports):
@@ -80,42 +93,44 @@ def walk_toplevel(node: ast.Module) -> Iterator[ast.AST]:
     yield from node.body
 
 
-def package_dirs(package: str) -> list[Path]:
-    spec = find_spec(package)
-    if not spec:
-        raise ModuleNotFoundError(f"Could not find the module {package!r}", name=package)
-
-    if spec.submodule_search_locations:
-        # A namespace package can have more than one location
-        return [Path(location) for location in spec.submodule_search_locations]
-    elif spec.origin:
-        # Regular module with an origin file
-        return [Path(spec.origin).parent]
-    else:
-        # Built-in module or C extension without a file location
-        raise ValueError(f"Cannot determine package directory for {package!r}")
-
-
-@lru_cache(maxsize=2048)
 def collect_imports_from_path(
     path: Path, package: str, walker: Walker = walk
 ) -> frozenset[tuple[str, frozenset[str]]]:
-    def _collect(py_file):
-        module_name = path_to_module(py_file, path, package)
-        try:
-            tree = ast.parse(py_file.read_bytes(), filename=str(py_file))
-        except (SyntaxError, ValueError) as ex:
-            warnings.warn(f"Skipping {py_file}, it cannot be parsed: {ex}", stacklevel=2)
-            return None
-        parent_package = module_name if py_file.stem == "__init__" else module_name.rpartition(".")[0]
-        imports = extract_imports_ast(walker(tree), parent_package)
-        return module_name, frozenset(imports)
-
     py_files = {py_file for py_file in Path(path).glob("**/*.py") if py_file.is_file()}
     # like in Python, the package foo/__init__.py wins over the module foo.py
     shadowed = {py_file for py_file in py_files if py_file.with_suffix("") / "__init__.py" in py_files}
-    collected = (_collect(py_file) for py_file in py_files - shadowed)
-    return frozenset(module for module in collected if module)
+    file_states = frozenset((py_file, *stat_file(py_file)) for py_file in py_files - shadowed)
+    return _collect_imports_from_files(file_states, path, package, walker)
+
+
+def stat_file(py_file: Path) -> tuple[int, int]:
+    stat = py_file.stat()
+    return stat.st_mtime_ns, stat.st_size
+
+
+@lru_cache(maxsize=2048)
+def _collect_imports_from_files(
+    file_states: frozenset[tuple[Path, int, int]], path: Path, package: str, walker: Walker
+) -> frozenset[tuple[str, frozenset[str]]]:
+    """The modification times and sizes are only there to notice changed files."""
+    return frozenset(
+        module
+        for py_file, _, _ in file_states
+        for module in collect_imports_from_file(py_file, path_to_module(py_file, path, package), walker)
+    )
+
+
+def collect_imports_from_file(
+    py_file: Path, module_name: str, walker: Walker
+) -> Iterator[tuple[str, frozenset[str]]]:
+    """Yield the module and its imports, or nothing if the file cannot be parsed."""
+    try:
+        tree = ast.parse(py_file.read_bytes(), filename=str(py_file))
+    except (SyntaxError, ValueError) as ex:
+        warnings.warn(f"Skipping {py_file}, it cannot be parsed: {ex}", stacklevel=2)
+        return
+    parent_package = module_name if py_file.stem == "__init__" else module_name.rpartition(".")[0]
+    yield module_name, frozenset(extract_imports_ast(walker(tree), parent_package))
 
 
 def path_to_module(module_path: Path, base_path: Path, package=None) -> str:
@@ -181,32 +196,6 @@ def resolve_import_from(
     return prefix if name == "*" else f"{prefix}.{name}"
 
 
-# I'm not sure what to do with this function.
-# importlib.util.find_spec is flaky and sometimes doesn't work
-# for now we use resolve_module_or_object_by_path till I figure
-# out what the issue is
-def resolve_module_or_object_by_spec(fqname: str) -> str:
-    if fqname in core_modules():
-        return fqname
-
-    parent_name = fqname.rpartition(".")[0]
-
-    # shortcut to deal with e.g. from __future__ import annotations
-    if parent_name in core_modules():
-        return parent_name
-
-    spec = None
-    try:
-        spec = find_spec(fqname)
-    except ModuleNotFoundError as ex:
-        parent_spec = find_spec(parent_name)
-        # if we cannot find the parent, then something is off
-        if not parent_spec:
-            raise ex
-
-    return fqname if spec else fqname.rpartition(".")[0]
-
-
 def resolve_module_or_object_by_path(fqname: str) -> str:
     if "." not in fqname:
         return fqname
@@ -258,29 +247,31 @@ def resolve_module_or_object_by_path(fqname: str) -> str:
             continue
         # os.path.exists would find user.py for User on case-insensitive filesystems
         entries = os.listdir(parent_dir)
-        is_dir = parts[-1] in entries and os.path.isdir(os.path.join(parent_dir, parts[-1]))
-        if is_dir or f"{parts[-1]}.py" in entries:
+        is_module = any(f"{parts[-1]}{suffix}" in entries for suffix in MODULE_SUFFIXES)
+        # a directory without any modules only contains data
+        if is_module or (parts[-1] in entries and contains_modules(os.path.join(parent_dir, parts[-1]))):
             # we have a module
             return fqname
     # we imported an object, return "parent"
     return parent_name
 
 
+def contains_modules(directory: str) -> bool:
+    return any(path.name.endswith(MODULE_SUFFIXES) for path in Path(directory).rglob("*"))
+
+
 def recurse_imports(module: str, all_imports: ImportMap) -> Iterable[Sequence[str]]:
-    seen = set()
-
-    def recurse(path):
-        mod = path[-1]
-        if mod in seen or mod not in all_imports:
-            return
-
-        seen.add(mod)
-        for imp in all_imports[mod]:
+    """Yield the path to each direct and transitive import, shortest paths first."""
+    seen = {module}
+    todo = deque([(module,)])
+    while todo:
+        path = todo.popleft()
+        for imp in sorted(all_imports.get(path[-1], ())):
             if imp == module:
                 # an import cycle, a module does not import itself
                 continue
             new_path = path + (imp,)
             yield new_path
-            yield from recurse(new_path)
-
-    yield from recurse((module,))
+            if imp not in seen:
+                seen.add(imp)
+                todo.append(new_path)

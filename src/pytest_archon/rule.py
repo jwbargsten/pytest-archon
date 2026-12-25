@@ -164,7 +164,7 @@ class RuleConstraints:
         return self
 
     def should(self, pred: ConstraintPredicate, name=None):
-        self.constraint_preds.append((pred, name or pred.__name__))
+        self.constraint_preds.append((pred, name or getattr(pred, "__name__", repr(pred))))
         return self
 
     def may_import(self, *pattern: str) -> RuleConstraints:
@@ -219,11 +219,11 @@ class RuleConstraints:
         match_criteria = self.targets.match_criteria
         exclude_criteria = self.targets.exclude_criteria
 
-        candidates: list[str] = []
-        for mp in match_criteria:
-            candidates.extend(k for k in modules if mp.match(k))
-        for ep in exclude_criteria:
-            candidates = [k for k in candidates if not ep.match(k)]
+        candidates = [
+            k
+            for k in modules
+            if any(mp.match(k) for mp in match_criteria) and not any(ep.match(k) for ep in exclude_criteria)
+        ]
 
         match_criteria_pretty = [str(c) for c in match_criteria]
         exclude_criteria_pretty = [str(c) for c in exclude_criteria]

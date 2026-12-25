@@ -50,7 +50,7 @@ def test_rule_basic():
 - `.should_import()` and `.should_not_import()` can be combined and can occur multiple
   times.
 - `.may_import()` can be used in combination with `.should_not_import()`.
-- `.check()` needs either a module object or a string. For a subpackage, e.g.
+- `.check()` needs a package or module, either as object or as string. For a subpackage, e.g.
   `.check("packageX.sub")`, only modules in that subpackage are checked, but their
   transitive imports are followed through the whole top-level package (`packageX`).
 - Files that cannot be parsed are skipped with a warning.
@@ -78,6 +78,16 @@ are performed.
 | `skip_type_checking=True`    |           ✓            |               ✗               |                                ✓                                |            ✓             |
 | `only_toplevel_imports=True` |           ✓            |               ✗               |                                ✗                                |            ✓             |
 | `only_direct_imports=True`   |           ✓            |               ✓               |                                ✓                                |            ✗             |
+
+### Limitations
+
+- `import packageX.sub.mod` also runs `packageX/sub/__init__.py`. Imports done there are not
+  attributed to the importing module.
+- Dynamic imports (`importlib.import_module("x")`, `__import__("x")`) are not detected.
+- `skip_type_checking=True` only recognises `if TYPE_CHECKING` and `if <module>.TYPE_CHECKING`,
+  not combinations like `if TYPE_CHECKING and ...`.
+- Regular expressions match anywhere in the module name, use `^` and `$` to match all of it. Glob
+  patterns always match the whole name.
 
 ## Example
 

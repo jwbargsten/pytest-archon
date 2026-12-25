@@ -6,8 +6,7 @@ https://github.com/okken/pytest-check.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from itertools import groupby
-from operator import attrgetter
+from textwrap import indent
 
 
 class ModelViolation(AssertionError):
@@ -59,11 +58,19 @@ def raise_uncollected_failures() -> None:
 
 
 def format_failures(failures):
+    # dicts instead of sets keep the order stable
+    rules = {}
+    for f in failures:
+        reasons = rules.setdefault((f.rule_name, f.rule_comment), {})
+        reasons.setdefault(f.reason, {})[f.path] = None
+
     longrepr = []
-    for rule_name, rule_failures in groupby(failures, attrgetter("rule_name")):
+    for (rule_name, rule_comment), reasons in rules.items():
         longrepr.append(f"FAILED Rule '{rule_name}':")
-        for reason, reason_failures in groupby(rule_failures, attrgetter("reason")):
+        if rule_comment:
+            longrepr.append(indent(rule_comment, "  "))
+        for reason, paths in reasons.items():
             longrepr.append(f"- {reason}")
-            for path in set(f.path for f in reason_failures):
+            for path in paths:
                 longrepr.append(f"    from {' ↣ '.join(path)}")
     return "\n".join(longrepr)

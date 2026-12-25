@@ -1,11 +1,12 @@
 import re
 import sys
+from functools import partial
 
 import pytest
 
 import pytest_archon
 from pytest_archon import archrule
-from pytest_archon.failure import pop_failures
+from pytest_archon.failure import Failure, pop_failures
 from pytest_archon.plugin import format_failures
 
 
@@ -308,3 +309,35 @@ def test_predicate_gets_all_imports_with_only_direct_imports(create_testset):
 
     archrule("used").match("abcz.util").should(is_used).check("abcz", only_direct_imports=True)
     assert not pop_failures()
+
+
+def test_violation_is_recorded_once_for_overlapping_patterns():
+    archrule("overlap").match("*.collect", "pytest_archon.*").should_not_import("ast").check(
+        "pytest_archon", only_direct_imports=True
+    )
+    assert len(pop_failures()) == 1
+
+
+def test_predicate_without_name():
+    predicate = partial(lambda expected, m, di, ai: expected in di, "nope")
+    archrule("partial").match("*.collect").should(predicate).check("pytest_archon")
+    assert "functools.partial" in pop_failures()[0].reason
+
+
+def test_format_failures_groups_rules_and_shows_comment():
+    failures = [
+        Failure("r1", "why\nnot", "reason 1", ("a", "b")),
+        Failure("r2", None, "reason 2", ("a", "c")),
+        Failure("r1", "why\nnot", "reason 1", ("a", "d", "b")),
+    ]
+    assert format_failures(failures).splitlines() == [
+        "FAILED Rule 'r1':",
+        "  why",
+        "  not",
+        "- reason 1",
+        "    from a ↣ b",
+        "    from a ↣ d ↣ b",
+        "FAILED Rule 'r2':",
+        "- reason 2",
+        "    from a ↣ c",
+    ]
