@@ -13,8 +13,9 @@ test: $(VENV)/init ## run pytest
 cov: $(VENV)/init ## run pytest
 	. $(VENV)/bin/activate && coverage run --module pytest && coverage report
 
-lint: $(VENV)/init ## run ruff to check the code
+lint: $(VENV)/init ## run ruff and mypy to check the code
 	. $(VENV)/bin/activate && ruff check src/ tests/
+	. $(VENV)/bin/activate && mypy src/
 
 install-editable: $(VENV)/init
 	. $(VENV)/bin/activate && $(PIP) install -e '.[dev]'
@@ -27,7 +28,7 @@ fmt: $(VENV)/init ## format the source code with ruff
 	. $(VENV)/bin/activate && ruff check --fix src/ tests/
 
 fmt-check: $(VENV)/init ## run ruff to check the code
-	. $(VENV)/bin/activate && ruff format --check --exclude src/pytest_archon/_version.py src/ tests/
+	. $(VENV)/bin/activate && ruff format --check src/ tests/
 
 clean:
 	rm -rf dist/ build/ *.egg-info
@@ -46,7 +47,7 @@ publish: build
 	$(PY) -m twine upload dist/*
 
 test-install:
-	$(PIP) install --index-url https://test.pypi.org/simple/ --no-deps pytest-archon-jwb
+	$(PIP) install --index-url https://test.pypi.org/simple/ --no-deps pytest-archon
 
 $(VENV)/init: pyproject.toml Makefile ## init the virtual environment
 	python -m venv $(VENV)

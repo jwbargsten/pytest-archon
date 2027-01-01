@@ -1,8 +1,12 @@
 import re
+import sys
+from functools import partial
+
+import pytest
 
 import pytest_archon
 from pytest_archon import archrule
-from pytest_archon.failure import pop_failures
+from pytest_archon.failure import Failure, pop_failures
 from pytest_archon.plugin import format_failures
 
 
@@ -236,3 +240,104 @@ def test_resolution_non_existing_module(create_testset):
         ("abcz/moduleC.py", ""),
     )
     archrule("rule exclusion").match("abcz.moduleA").should_import("abcz.moduleC").check("abcz")
+
+
+def test_check_subpackage_follows_imports_through_toplevel_package(create_testset):
+    create_testset(
+        ("abcz/__init__.py", ""),
+        ("abcz/sub/__init__.py", ""),
+        ("abcz/sub/moduleA.py", "import abcz.moduleB"),
+        ("abcz/subother.py", "import socket"),
+        ("abcz/moduleB.py", "import socket"),
+    )
+    rule = archrule("no sockets").match("*").should_not_import("socket")
+
+    rule.check("abcz.sub")
+    # only modules in abcz.sub are candidates
+    assert [f.path for f in pop_failures()] == [("abcz.sub.moduleA", "abcz.moduleB", "socket")]
+
+    rule.check("abcz.sub", only_direct_imports=True)
+    assert not pop_failures()
+
+    with pytest.raises(ModuleNotFoundError):
+        rule.check("abcz.nope")
+
+    # the checked code is only read, not executed
+    assert "abcz" not in sys.modules
+
+
+def test_check_namespace_package_with_several_locations(create_testset, tmp_path, monkeypatch):
+    create_testset(
+        ("one/nsabcz/first/moduleA.py", "import nsabcz.second.moduleB"),
+        ("two/nsabcz/second/moduleB.py", "import socket"),
+    )
+    monkeypatch.syspath_prepend(str(tmp_path / "two"))
+    monkeypatch.syspath_prepend(str(tmp_path / "one"))
+    rule = archrule("no sockets").match("*").should_not_import("socket")
+
+    rule.check("nsabcz")
+    assert {f.path[0] for f in pop_failures()} == {"nsabcz.first.moduleA", "nsabcz.second.moduleB"}
+
+    rule.check("nsabcz.second")
+    assert {f.path[0] for f in pop_failures()} == {"nsabcz.second.moduleB"}
+
+
+def test_module_in_cycle_does_not_import_itself(create_testset):
+    create_testset(
+        ("abcz/__init__.py", ""),
+        ("abcz/moduleA.py", "import abcz.moduleB"),
+        ("abcz/moduleB.py", "import abcz.moduleA"),
+    )
+    rule = archrule("cycle").match("abcz.moduleA")
+
+    rule.should_not_import("abcz.moduleA").check("abcz")
+    assert not pop_failures()
+
+    rule.should_import("abcz.moduleA").check("abcz")
+    assert len(pop_failures()) == 1
+
+
+def test_predicate_gets_all_imports_with_only_direct_imports(create_testset):
+    create_testset(
+        ("abcz/__init__.py", ""),
+        ("abcz/util.py", ""),
+        ("abcz/moduleA.py", "import abcz.util"),
+    )
+
+    def is_used(module, direct_imports, all_imports):
+        return any(module in imports for imports in all_imports.values())
+
+    archrule("used").match("abcz.util").should(is_used).check("abcz", only_direct_imports=True)
+    assert not pop_failures()
+
+
+def test_violation_is_recorded_once_for_overlapping_patterns():
+    archrule("overlap").match("*.collect", "pytest_archon.*").should_not_import("ast").check(
+        "pytest_archon", only_direct_imports=True
+    )
+    assert len(pop_failures()) == 1
+
+
+def test_predicate_without_name():
+    predicate = partial(lambda expected, m, di, ai: expected in di, "nope")
+    archrule("partial").match("*.collect").should(predicate).check("pytest_archon")
+    assert "functools.partial" in pop_failures()[0].reason
+
+
+def test_format_failures_groups_rules_and_shows_comment():
+    failures = [
+        Failure("r1", "why\nnot", "reason 1", ("a", "b")),
+        Failure("r2", None, "reason 2", ("a", "c")),
+        Failure("r1", "why\nnot", "reason 1", ("a", "d", "b")),
+    ]
+    assert format_failures(failures).splitlines() == [
+        "FAILED Rule 'r1':",
+        "  why",
+        "  not",
+        "- reason 1",
+        "    from a ↣ b",
+        "    from a ↣ d ↣ b",
+        "FAILED Rule 'r2':",
+        "- reason 2",
+        "    from a ↣ c",
+    ]

@@ -1,17 +1,23 @@
+import importlib
+import sys
+from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 
+import pytest
+
 from pytest_archon.collect import (
+    collect_imports,
     collect_imports_from_path,
     path_to_module,
     recurse_imports,
     resolve_module_or_object_by_path,
-    resolve_module_or_object_by_spec,
+    walk,
 )
 
 
 def test_collect_modules(create_testset):
     path = create_testset(("mymodule.py", ""))
-    collected = list(name for name, _ in collect_imports_from_path(path, "pkg"))
+    collected = [name for name, _ in collect_imports_from_path(path, "pkg")]
     assert "pkg.mymodule" in collected
 
 
@@ -75,6 +81,33 @@ def test_relative_imports(create_testset):
     assert "package.importme" in module_names
 
 
+def test_relative_imports_in_package_init(create_testset):
+    path = create_testset(
+        ("package/__init__.py", "from .top import a"),
+        ("package/top.py", "a = 1"),
+        ("package/sub/__init__.py", "from .mod import b\nfrom ..top import a"),
+        ("package/sub/mod.py", "b = 1"),
+        ("package/sub/deep/__init__.py", "from .. import mod\nfrom ... import top"),
+    )
+
+    collected = dict(collect_imports_from_path(path / "package", "package"))
+
+    assert collected["package"] == {"package.top"}
+    assert collected["package.sub"] == {"package.sub.mod", "package.top"}
+    assert collected["package.sub.deep"] == {"package.sub.mod", "package.top"}
+
+
+def test_relative_import_beyond_toplevel_is_skipped(create_testset):
+    path = create_testset(
+        ("package/__init__.py", ""),
+        ("package/module.py", "from .. import nope\nimport socket"),
+    )
+
+    collected = dict(collect_imports_from_path(path / "package", "package"))
+
+    assert collected["package.module"] == {"socket"}
+
+
 def test_namespace_pkgs(create_testset):
     create_testset(
         ("package/__init__.py", ""),
@@ -85,18 +118,100 @@ def test_namespace_pkgs(create_testset):
     assert res == "package.initless.module"
 
 
-def test_resolve_module_or_object_by_spec():
-    res = resolve_module_or_object_by_spec("fnmatch.fnmatch")
-    assert res == "fnmatch"
+@pytest.mark.parametrize(
+    "fqname, expected",
+    [
+        ("fnmatch.fnmatch", "fnmatch"),
+        ("sys.path", "sys"),
+        ("concurrent.futures", "concurrent.futures"),
+        ("concurrent.futures.Future", "concurrent.futures"),
+        ("logging.handlers", "logging.handlers"),
+        ("logging.getLogger", "logging"),
+        ("os.path", "os.path"),
+        ("os.path.join", "os.path"),
+        ("collections.abc", "collections.abc"),
+        # multiprocessing/process.py exists, which matters on case-insensitive filesystems
+        ("multiprocessing.Process", "multiprocessing"),
+    ],
+)
+def test_resolve_module_or_object_by_path(fqname, expected):
+    assert resolve_module_or_object_by_path(fqname) == expected
 
 
-def test_resolve_module_or_object_by_path():
-    res = resolve_module_or_object_by_path("fnmatch.fnmatch")
-    assert res == "fnmatch"
+def test_resolve_stdlib_module_of_other_platform():
+    missing = "winreg" if sys.platform != "win32" else "fcntl"
+    assert resolve_module_or_object_by_path(f"{missing}.something") == missing
 
 
 def test_recurse_imports():
     all_imports = {"a": ["b", "c"], "b": ["c", "d"], "c": ["e"]}
     res = list(recurse_imports("a", all_imports))
 
-    assert res == [("a", "b"), ("a", "b", "c"), ("a", "b", "c", "e"), ("a", "b", "d"), ("a", "c")]
+    # shortest paths first
+    assert res == [("a", "b"), ("a", "c"), ("a", "b", "c"), ("a", "b", "d"), ("a", "c", "e")]
+
+
+def test_recurse_imports_long_chain():
+    all_imports = {f"m{i}": {f"m{i + 1}"} for i in range(2000)}
+    assert len(list(recurse_imports("m0", all_imports))) == 2000
+
+
+def test_recurse_imports_does_not_return_to_start():
+    all_imports = {"a": ["b"], "b": ["a", "c"], "c": ["b"]}
+    assert list(recurse_imports("a", all_imports)) == [("a", "b"), ("a", "b", "c"), ("a", "b", "c", "b")]
+
+
+def test_collect_skips_files_that_cannot_be_imported(create_testset):
+    path = create_testset(
+        ("package/__init__.py", ""),
+        ("package/broken.py", "print 'python 2'"),
+        ("package/directory.py/data.txt", ""),
+        # the package wins over the module, like in Python
+        ("package/both.py", "import json"),
+        ("package/both/__init__.py", "import socket"),
+    )
+
+    with pytest.warns(UserWarning, match=r"broken\.py"):
+        collected = collect_imports_from_path(path / "package", "package")
+
+    assert sorted((name, *imports) for name, imports in collected) == [
+        ("package",),
+        ("package.both", "socket"),
+    ]
+
+
+def test_resolve_blocked_module(monkeypatch):
+    monkeypatch.setitem(sys.modules, "package.blocked", None)
+    assert resolve_module_or_object_by_path("package.blocked") == "package.blocked"
+
+
+def test_resolve_compiled_modules_and_data_directories(create_testset):
+    create_testset(
+        ("package/__init__.py", "data = 1"),
+        (f"package/_compiled{EXTENSION_SUFFIXES[0]}", ""),
+        ("package/data/values.json", ""),
+        ("package/namespace/deep/module.py", ""),
+    )
+
+    assert resolve_module_or_object_by_path("package._compiled") == "package._compiled"
+    assert resolve_module_or_object_by_path("package.data") == "package"
+    assert resolve_module_or_object_by_path("package.namespace") == "package.namespace"
+
+
+def test_collect_notices_changed_files(create_testset):
+    path = create_testset(("package/module.py", "import json"))
+    assert dict(collect_imports_from_path(path / "package", "package")) == {"package.module": {"json"}}
+
+    create_testset(("package/module.py", "import socket"), ("package/new.py", ""))
+    assert dict(collect_imports_from_path(path / "package", "package")) == {
+        "package.module": {"socket"},
+        "package.new": set(),
+    }
+
+
+def test_collect_standalone_module_fails(create_testset):
+    create_testset(("single_abcz.py", ""))
+
+    for module in ("single_abcz", importlib.import_module("single_abcz"), "sys"):
+        with pytest.raises(ValueError, match="is not a package"):
+            collect_imports(module, walk)

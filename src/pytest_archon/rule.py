@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from types import ModuleType
-from typing import Callable, Set
-
 
 from pytest_archon.collect import (
     ImportMap,
@@ -15,10 +14,9 @@ from pytest_archon.collect import (
     walk_runtime,
     walk_toplevel,
 )
-from pytest_archon.failure import add_failure  # type: ignore[import]
+from pytest_archon.failure import add_failure, raise_uncollected_failures  # type: ignore[import]
 
-
-ConstraintPredicate = Callable[[str, Set[str], ImportMap], bool]
+ConstraintPredicate = Callable[[str, set[str], ImportMap], bool]
 
 
 @dataclass
@@ -93,7 +91,7 @@ class RuleTargets:
         """Define a constraint that the defined modules should
         not import modules that match the given pattern.
 
-        Keep in mind that module dependencies are checked transtively.
+        Keep in mind that module dependencies are checked transitively.
 
         E.g. 'mymodule.submodule', 'mymodule.*'
         """
@@ -118,16 +116,17 @@ class RuleTargets:
         """Define a constraint that the defined modules should
         import modules that match the given pattern.
 
-        Keep in mind that module dependencies are checked transtively.
+        Keep in mind that module dependencies are checked transitively.
 
         E.g. 'mymodule.submodule', 'mymodule.*'
         """
         return RuleConstraints(self.rule, self).should_import(*pattern, **kwargs)
 
     def may_import(self, *pattern: str, **kwargs) -> RuleConstraints:
-        """Loosen the constraints from should_import and
-        should_not_import: modules matching may_import are
-        excluded/ignored from the constraint check.
+        """Loosen the constraints from should_not_import: imports
+        matching may_import are not reported as forbidden.
+
+        This does not apply to imports done by the matching modules.
         """
         return RuleConstraints(self.rule, self).may_import(*pattern, **kwargs)
 
@@ -145,7 +144,7 @@ class RuleConstraints:
         """Define a constraint that the defined modules should
         not import modules that match the given pattern.
 
-        Keep in mind that module dependencies are checked transtively.
+        Keep in mind that module dependencies are checked transitively.
 
         E.g. 'mymodule.submodule', 'mymodule.*'
         """
@@ -156,21 +155,34 @@ class RuleConstraints:
         """Define a constraint that the defined modules should
         import modules that match the given pattern.
 
-        Keep in mind that module dependencies are checked transtively.
+        Keep in mind that module dependencies are checked transitively.
 
         E.g. 'mymodule.submodule', 'mymodule.*'
         """
         self.required.extend(_as_rule_patterns(self.rule.use_regex, pattern))
         return self
 
-    def should(self, pred: ConstraintPredicate, name=None):
-        self.constraint_preds.append((pred, name or pred.__name__))
+    def should(self, pred: ConstraintPredicate, name=None) -> RuleConstraints:
+        """Define a constraint using a supplied function/predicate.
+
+        If the predicate function returns ``False``, the constraint is
+        considered as being violated.
+
+        :param pred: a function with the signature
+            ``pred(module, direct_imports, all_imports)``
+        :type pred: ConstraintPredicate
+        :param name: An optional name for this constraint. If omitted,
+            the name will be inferred from the predicate function.
+        :rtype: RuleConstraints
+        """
+        self.constraint_preds.append((pred, name or getattr(pred, "__name__", repr(pred))))
         return self
 
     def may_import(self, *pattern: str) -> RuleConstraints:
-        """Loosen the constraints from should_import and
-        should_not_import: modules matching may_import are
-        excluded/ignored from the constraint check.
+        """Loosen the constraints from should_not_import: imports
+        matching may_import are not reported as forbidden.
+
+        This does not apply to imports done by the matching modules.
         """
         self.ignored.extend(_as_rule_patterns(self.rule.use_regex, pattern))
         return self
@@ -183,7 +195,13 @@ class RuleConstraints:
         only_toplevel_imports=False,
         only_direct_imports=False,
     ) -> None:
-        """Check the rule against a package or module.
+        """Check the rule against a package.
+
+        Only modules in the given package are checked. Their transitive imports
+        are followed through the whole top-level package or namespace.
+
+        Violations are reported by the pytest plugin at the end of the test.
+        Without the plugin, a ``ModelViolation`` (an ``AssertionError``) is raised.
 
         Options:
 
@@ -208,14 +226,16 @@ class RuleConstraints:
             package,
             walker,
         )
+        package_name = package.__name__ if isinstance(package, ModuleType) else package
+        modules = [k for k in all_imports if k == package_name or k.startswith(f"{package_name}.")]
         match_criteria = self.targets.match_criteria
         exclude_criteria = self.targets.exclude_criteria
 
-        candidates: list[str] = []
-        for mp in match_criteria:
-            candidates.extend(k for k in all_imports.keys() if mp.match(k))
-        for ep in exclude_criteria:
-            candidates = [k for k in candidates if not ep.match(k)]
+        candidates = [
+            k
+            for k in modules
+            if any(mp.match(k) for mp in match_criteria) and not any(ep.match(k) for ep in exclude_criteria)
+        ]
 
         match_criteria_pretty = [str(c) for c in match_criteria]
         exclude_criteria_pretty = [str(c) for c in exclude_criteria]
@@ -226,6 +246,7 @@ class RuleConstraints:
                 f"NO CANDIDATES MATCHED. Match criteria: {match_criteria_pretty}, "
                 f"exclude_criteria: {exclude_criteria_pretty}",
             )
+            raise_uncollected_failures()
             return
 
         candidates = sorted(candidates)
@@ -249,13 +270,15 @@ class RuleConstraints:
                     path,
                 )
 
-            for constraint in self._find_constraint_predicates(candidate, import_map):
+            for constraint in self._find_constraint_predicates(candidate, all_imports):
                 add_failure(
                     rule_name,
                     rule_comment,
                     f"module '{candidate}' VIOLATED constraint '{constraint}'",
                     ["."],
                 )
+
+        raise_uncollected_failures()
 
     def _find_required_constraints(self, module: str, all_imports: ImportMap):
         for constraint in self.required:

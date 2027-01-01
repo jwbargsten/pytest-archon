@@ -1,13 +1,21 @@
-from itertools import groupby
-from operator import attrgetter
-
 import pytest
-from _pytest._code.code import ExceptionInfo
 
-from pytest_archon.failure import pop_failures
+from pytest_archon.failure import (
+    ModelViolation,
+    format_failures,
+    pop_failures,
+    start_collecting,
+    stop_collecting,
+)
 from pytest_archon.rule import archrule
 
-from _pytest.skipping import xfailed_key
+
+def pytest_configure(config):
+    start_collecting(config)
+
+
+def pytest_unconfigure(config):
+    stop_collecting(config)
 
 
 @pytest.fixture(name="archrule")
@@ -16,40 +24,44 @@ def check_fixture():
 
 
 @pytest.hookimpl(hookwrapper=True, trylast=True)
+def pytest_make_collect_report(collector):
+    outcome = yield
+    # rules can be checked at module level
+    report_failures(outcome.get_result())
+
+
+@pytest.hookimpl(hookwrapper=True, trylast=True)
 def pytest_runtest_makereport(item, call):
     outcome = yield
-    report = outcome.get_result()
+    violation = report_failures(outcome.get_result())
 
+    # pytest's own hook runs after this one and uses excinfo to handle xfail
+    if violation:
+        call.excinfo = violation
+
+
+def report_failures(report) -> pytest.ExceptionInfo | None:
+    """Add recorded failures to the report.
+
+    Returns the violation if it is the reason that the report failed.
+    """
     failures = pop_failures()
-
-    if failures and item._store[xfailed_key]:
-        report.outcome = "skipped"
-        report.wasxfail = item._store[xfailed_key].reason
-        return
+    if not failures:
+        return None
 
     longrepr = format_failures(failures)
-    if longrepr:
-        report.longrepr = longrepr
-        report.outcome = "failed"
+    if report.failed:
+        # do not hide the original exception
+        report.sections.append(("Violated rules", longrepr))
+        return None
 
-    if failures:
-        try:
-            raise AssertionError(report.longrepr)
-        except AssertionError:
-            excinfo = ExceptionInfo.from_current()
-        call.excinfo = excinfo
+    if report.skipped:
+        _, _, reason = report.longrepr
+        report.sections.append(("Skipped after violation", reason))
 
-
-def format_failures(failures):
-    longrepr = []
-    for rule_name, rule_failures in groupby(failures, attrgetter("rule_name")):
-        longrepr.append(f"FAILED Rule '{rule_name}':")
-        for reason, reason_failures in groupby(rule_failures, attrgetter("reason")):
-            longrepr.append(f"- {reason}")
-            for path in set(f.path for f in reason_failures):
-                longrepr.append(f"    from {' ↣ '.join(path)}")
-    return "\n".join(longrepr)
-
-
-class ModelViolation(AssertionError):
-    pass
+    report.outcome = "failed"
+    report.longrepr = longrepr
+    try:
+        raise ModelViolation(longrepr)
+    except ModelViolation:
+        return pytest.ExceptionInfo.from_current()
