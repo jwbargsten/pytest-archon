@@ -32,7 +32,7 @@ logger = getLogger(__name__)
 def collect_imports(package: str | ModuleType, walker: Walker) -> ImportMap:
     """Collect the imports of all modules below the first part of the package name.
 
-    Transitive imports can leave a subpackage, so its own modules are not enough.
+    Transitive imports can "escape" a subpackage, so its own modules are not enough.
     The first part is the top-level package or a namespace. A namespace is read as
     a whole, because a project can split its code over several packages in it.
     """
