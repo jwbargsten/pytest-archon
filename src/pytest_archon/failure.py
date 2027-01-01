@@ -3,8 +3,6 @@ This code is based on pytest-check, by Bryan Okken (MIT License)
 https://github.com/okken/pytest-check.
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from textwrap import indent
 
